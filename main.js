@@ -5,7 +5,7 @@
   var B = window.__BRAND__ || {};
   var $ = function (s, r) { return (r || document).querySelector(s); };
   var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
-  var eur = function (n, d) { return (d ? n.toFixed(2).replace(".", ",") : Math.round(n).toLocaleString("es-ES")) + " €"; };
+  var eur = function (n, d) { return (d ? n.toFixed(2).replace(".", ",") : String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ".")) + " €"; };
   var esc = function (s) { return String(s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); };
   function safe(fn, name) { try { fn(); } catch (e) { if (window.console) console.warn("[VELORA+] " + name + " failed:", e); } }
 
@@ -15,6 +15,20 @@
   function save(s) { try { localStorage.setItem(KEY, JSON.stringify(s)); } catch (e) {} }
   function sget(k, d) { try { var v = sessionStorage.getItem("velora." + k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } }
   function sset(k, v) { try { sessionStorage.setItem("velora." + k, JSON.stringify(v)); } catch (e) {} }
+
+  /* ---------- bike model + price helpers (CITY / FOLDER) ---------- */
+  function M(id) { var ms = B.models || {}; return ms[id] || ms.city || {}; }
+  function getModel() {
+    var q = new URLSearchParams(location.search).get("model");
+    if (q && B.models && B.models[q]) { sset("model", q); return q; }
+    var m = sget("model", "city"); return (B.models && B.models[m]) ? m : "city";
+  }
+  function setModel(m) { if (B.models && B.models[m]) sset("model", m); }
+  function planPrice(m, lvl, dur) { var x = M(m)[lvl] || {}; return dur === "monthly" ? x.monthly : x.annual; }
+  function minTotal(m, lvl, dur) { return dur === "monthly" ? planPrice(m, lvl, "monthly") : planPrice(m, lvl, "annual") * 12; }
+  function flexGap(m, lvl) { var x = M(m)[lvl || "ess"] || {}; return x.monthly - x.annual; }
+  function yearSaving(m, lvl) { return flexGap(m, lvl) * 12; }
+  function plusGap(m) { return M(m).plus.annual - M(m).ess.annual; }
 
   function icon(name) { var t = document.getElementById("i-" + name); return t ? '<svg class="ico" aria-hidden="true"><use href="#i-' + name + '"/></svg>' : ""; }
 
@@ -112,9 +126,9 @@
   }
   function initSeg() {
     $$("[data-seg]").forEach(function (seg) {
-      var name = seg.dataset.seg, start = name === "duration" ? sget("duration", seg.dataset.default || "annual") : (seg.dataset.default || $("button", seg).dataset.val);
+      var name = seg.dataset.seg, start = name === "duration" ? sget("duration", seg.dataset.default || "annual") : name === "model" ? getModel() : (seg.dataset.default || $("button", seg).dataset.val);
       setSeg(seg, start);
-      $$("button", seg).forEach(function (b) { b.addEventListener("click", function () { setSeg(seg, b.dataset.val); if (name === "duration") sset("duration", b.dataset.val); seg.dispatchEvent(new CustomEvent("segchange", { bubbles: true, detail: { name: name, val: b.dataset.val } })); }); });
+      $$("button", seg).forEach(function (b) { b.addEventListener("click", function () { setSeg(seg, b.dataset.val); if (name === "duration") sset("duration", b.dataset.val); if (name === "model") setModel(b.dataset.val); seg.dispatchEvent(new CustomEvent("segchange", { bubbles: true, detail: { name: name, val: b.dataset.val } })); }); });
       window.addEventListener("resize", function () { var a = $("button[aria-pressed=true]", seg); if (a) setSeg(seg, a.dataset.val); });
       if (document.fonts && document.fonts.ready) document.fonts.ready.then(function () { var a = $("button[aria-pressed=true]", seg); if (a) setSeg(seg, a.dataset.val); });
     });
@@ -122,21 +136,25 @@
 
   /* ---------- plan pricing (home + plans page) ---------- */
   function initPlans() {
-    var scope = $("[data-plans]"); if (!scope || !B.plans) return;
-    var render = function (dur) {
+    var scope = $("[data-plans]"); if (!scope || !B.models) return;
+    var cur = { model: getModel(), dur: sget("duration", "annual") };
+    var render = function () {
+      var m = cur.model, dur = cur.dur, md = M(m);
       ["ess", "plus"].forEach(function (k) {
-        var p = B.plans[k], price = dur === "annual" ? p.annual : p.monthly;
+        var price = planPrice(m, k, dur);
         $$('[data-price="' + k + '"]', scope).forEach(function (el) { el.classList.add("is-swap"); setTimeout(function () { el.textContent = price + " €"; el.classList.remove("is-swap"); }, 160); });
         $$('[data-meta="' + k + '"]', scope).forEach(function (el) {
-          el.textContent = dur === "annual" ? "12-month commitment · billed monthly · minimum total " + eur(p.minAnnual) : "Monthly flexible · cancel with 15 days' notice · minimum total " + eur(p.minMonthly);
+          el.textContent = dur === "annual" ? md.name + " · 12-month commitment · billed monthly · minimum total " + eur(minTotal(m, k, "annual")) : md.name + " · monthly flexible · cancel with 15 days' notice · minimum total " + eur(minTotal(m, k, "monthly"));
         });
-        $$('[data-cta="' + k + '"]', scope).forEach(function (a) { a.href = "checkout.html?mode=sub&level=" + k + "&dur=" + dur; });
+        $$('[data-saving="' + k + '"]', scope).forEach(function (el) { el.hidden = dur !== "annual"; var t = $("span", el); if (t) t.textContent = "You save " + eur(yearSaving(m, k)) + " over 12 months vs monthly"; });
+        $$('[data-cta="' + k + '"]', scope).forEach(function (a) { a.href = "checkout.html?mode=sub&model=" + m + "&level=" + k + "&dur=" + dur; });
       });
-      $$("[data-saving]", scope).forEach(function (el) { el.hidden = dur !== "annual"; });
+      $$("[data-save-label]", scope).forEach(function (el) { el.textContent = "−" + flexGap(m, "ess") + " €/mo"; });
+      $$("[data-model-name]", scope).forEach(function (el) { el.textContent = md.name; });
       $$("[data-dur-label]", scope).forEach(function (el) { el.textContent = dur === "annual" ? "with 12-month commitment" : "monthly flexible"; });
     };
-    render(sget("duration", "annual"));
-    scope.addEventListener("segchange", function (e) { if (e.detail.name === "duration") render(e.detail.val); });
+    render();
+    scope.addEventListener("segchange", function (e) { if (e.detail.name === "duration") cur.dur = e.detail.val; if (e.detail.name === "model") cur.model = e.detail.val; render(); });
   }
 
   /* ---------- product hotspots + spec tabs ---------- */
@@ -326,55 +344,63 @@
     var cp = $("#fyr-cp", root); if (cp && st.cp) cp.value = st.cp;
     function decide() {
       var z = zoneOf((st.cp || "").trim()), res = { reasons: [], conds: [] };
+      var model = (st.mode === "multi" || st.mode === "small") ? "folder" : "city", md = M(model);
+      res.model = model;
       if (st.work === "yes") {
-        res.kind = "work"; res.title = "VELORA+ Work"; res.sub = "Through your employer"; res.price = "79 € per bike/month, co-funded by your company"; res.img = "city-studio";
-        res.reasons.push("Your company already offers VELORA+ Work, so the bike reaches you through a shared plan.");
-        res.reasons.push("Work includes the full Plus cover: RESCUE, transport credits and replacement bike.");
-        res.conds.push("Your company pays at least half (39,50 €); ask HR how much is deducted from payroll.");
+        res.kind = "work"; res.title = "VELORA+ Work"; res.sub = "Planned for " + B.plans.work.launch + ", " + B.plans.work.condition;
+        res.price = M("city").work + " € (CITY) or " + M("folder").work + " € (FOLDER) per bike/month";
+        res.reasons.push("Work is a proposal for companies: full Plus cover, one monthly invoice, a minimum of 10 bikes and a 12-month framework contract.");
+        res.reasons.push("For your commute, " + md.name + " fits best. Until Work launches, you can subscribe on your own.");
+        res.conds.push("The company would fund at least half (" + eur(md.work / 2, true) + " per " + md.name + "); ask HR to register the company's interest.");
         return res;
       }
-      if (st.mode === "cargo" || st.mode === "multi") {
-        res.kind = "interest"; res.title = st.mode === "cargo" ? "Tell us what you need to carry" : "Tell us about your multimodal commute"; res.sub = "CITY is our only bike at launch";
-        res.reasons.push(st.mode === "cargo" ? "CITY has a rear rack for a bag, but it is not designed to carry children or heavy loads." : "CITY is a full-size bike, so it is not the easiest companion on a train or Metro every day.");
+      if (st.mode === "cargo") {
+        res.kind = "interest"; res.title = "Tell us what you need to carry"; res.sub = "CITY and FOLDER are commuter bikes";
+        res.reasons.push("CITY has a rear rack for a bag, but neither CITY nor FOLDER is designed to carry children or heavy loads.");
         res.reasons.push("Leave your details and we will contact you if we develop a solution for your type of journey.");
         res.price = "Register your interest"; return res;
       }
+      var whyModel = model === "folder"
+        ? (st.mode === "multi" ? "You combine the bike with the train or Metro: FOLDER folds, travels as hand luggage on the Metro (free on Cercanías) and fits under your desk." : "Space is tight at home: FOLDER folds small enough to keep indoors.")
+        : "CITY suits a " + ({ short: "under 5 km", mid: "5–10 km", long: "10–15 km", vlong: "over 15 km" }[st.dist] || "door-to-door") + " commute" + (st.dist === "vlong" ? " — though over 15 km is beyond its intended 4–15 km range, so try your route first." : ", ridden door to door.");
       if (st.horizon === "own") {
-        res.kind = "buy"; res.title = "Buy CITY"; res.sub = "Yours from day one"; res.price = "1.899 € or 12 interest-free instalments of ≈158 €";
-        res.reasons.push("You plan to ride for several years and prefer to own the bike.");
-        res.reasons.push("Includes the first service, the Safety Kit and 12 months of RESCUE Basic.");
-        res.conds.push("After 12 months, maintenance and assistance are paid services. Financing partner pending confirmation.");
+        res.kind = "buy"; res.title = "Buy " + md.name; res.sub = "Yours from day one"; res.price = eur(md.price) + " or 12 interest-free instalments of ≈" + md.perInstalment + " €";
+        res.reasons.push(whyModel);
+        res.reasons.push("You plan to ride for several years and prefer to own the bike. Includes the first service, the Safety Kit and 12 months of RESCUE Basic.");
+        res.conds.push("RESCUE Basic: assistance and pickup in the core zone, without transport credit or replacement bike. After 12 months, maintenance and assistance are paid services. Financing partner pending confirmation.");
         return res;
       }
       var lvl = st.fail === "workshop" ? "ess" : "plus";
       if (st.fail === "unsure") lvl = (st.days === "4-5" || st.days === "3") ? "plus" : "ess";
       if (z.k === "out" && st.fail !== "continue") lvl = "ess";
       var dur = st.horizon === "year" ? "annual" : "monthly";
-      var p = B.plans[lvl], price = dur === "annual" ? p.annual : p.monthly;
+      var p = B.plans[lvl], price = planPrice(model, lvl, dur);
       res.kind = "sub"; res.level = lvl; res.dur = dur;
-      res.title = "CITY with " + p.name + (dur === "annual" ? " · 12 months" : " · monthly");
+      res.title = md.name + " with " + p.name + (dur === "annual" ? " · 12 months" : " · monthly");
       res.sub = p.slogan; res.price = price + " €/month · 0 € sign-up";
-      var dist = { short: "under 5 km", mid: "5–10 km", long: "10–15 km", vlong: "over 15 km" }[st.dist] || "your distance";
-      res.reasons.push("CITY suits a " + dist + " commute" + (st.dist === "vlong" ? " — though over 15 km is beyond its intended 4–15 km range, so try your route first." : ", door to door."));
-      if (lvl === "plus") res.reasons.push(st.fail === "continue" ? "If CITY stops, you need to keep going: Plus agrees a solution in 30 minutes and gives you up to 15 € to continue." : "You ride " + (st.days === "4-5" ? "4–5" : "3") + " days a week, so a breakdown would cost you a working morning. Plus covers that.");
+      res.reasons.push(whyModel);
+      if (lvl === "plus") res.reasons.push(st.fail === "continue" ? "If your bike stops, you need to keep going: Plus agrees a solution in 30 minutes and gives you up to 15 € to continue." : "You ride " + (st.days === "4-5" ? "4–5" : "3") + " days a week, so a breakdown would cost you a working morning. Plus covers that.");
       else res.reasons.push(st.fail === "workshop" ? "You can take the bike to a CITY POINT yourself, so you do not need to pay for roadside assistance." : "Your postcode is outside the RESCUE core zone, so Plus would add less there. Essential keeps your bike maintained.");
-      res.reasons.push(dur === "annual" ? "You expect to ride all year: the 12-month plan costs " + B.flexPremium + " € less every month (" + B.annualSaving + " € a year)." : "You are not sure about the next 12 months, so start monthly. Switch to 12 months later without signing up again.");
+      res.reasons.push(dur === "annual" ? "You expect to ride all year: the 12-month plan costs " + flexGap(model, lvl) + " € less every month (" + eur(yearSaving(model, lvl)) + " over 12 months)." : "You are not sure about the next 12 months, so start monthly. Switch to 12 months later without signing up again.");
       if (z.k === "out") res.conds.push("Outside the core zone: RESCUE collects the bike on the next working day, with no transport credit.");
       if (z.k === "partial") res.conds.push("Your postcode crosses the M-30: we will confirm your exact address for RESCUE.");
       if (z.k === "corridor") res.conds.push("You are in the launch corridor (Chamberí – Castellana – AZCA).");
-      if (lvl === "ess" && dur === "monthly") res.conds.push("For 5 € less a month, Plus with 12 months also includes RESCUE.");
-      res.conds.push(dur === "annual" ? "Billed monthly; minimum total " + eur(p.minAnnual) + ". Leaving early re-prices the months used at the monthly rate, capped at what was left to pay." : "Cancel with 15 days' notice before renewal; the charge ends with the month already paid.");
+      if (lvl === "ess" && dur === "monthly") res.conds.push("For the same " + price + " € a month, Plus with 12 months also includes RESCUE.");
+      res.conds.push(dur === "annual" ? "Billed monthly; minimum total " + eur(minTotal(model, lvl, "annual")) + ". Leaving early re-prices the months used at the monthly rate, capped at what was left to pay." : "Cancel with 15 days' notice before renewal; the charge ends with the month already paid.");
       return res;
     }
     function showResult() {
-      var r = decide(), box = $("[data-fyr-result]", root);
-      sset("fyrResult", r);
+      var r = decide(), box = $("[data-fyr-result]", root), md = M(r.model);
+      sset("fyrResult", r); setModel(r.model);
+      var tr = '<a class="btn btn--secondary" href="test-ride.html?model=' + r.model + '">Book a ' + md.name + ' test ride</a>';
       var ctas = r.kind === "interest"
         ? '<button class="btn" type="button" data-open-modal="interest">Register interest ' + icon("arrow") + "</button>"
-        : '<a class="btn" href="' + (r.kind === "work" ? "work.html" : "checkout.html?mode=" + (r.kind === "buy" ? "buy" : "sub") + (r.level ? "&level=" + r.level + "&dur=" + r.dur : "")) + '"><span>' + (r.kind === "work" ? "See VELORA+ Work" : "Continue to sign-up (demo)") + "</span>" + icon("arrow") + '</a><a class="btn btn--secondary" href="test-ride.html">Book a test ride</a>';
+        : r.kind === "work"
+          ? '<a class="btn" href="work.html#proposal"><span>Register your company’s interest</span>' + icon("arrow") + "</a>" + tr
+          : '<a class="btn" href="checkout.html?mode=' + (r.kind === "buy" ? "buy" : "sub") + "&model=" + r.model + (r.level ? "&level=" + r.level + "&dur=" + r.dur : "") + '"><span>Continue to sign-up (demo)</span>' + icon("arrow") + "</a>" + tr;
       box.innerHTML = '<div class="result" data-reveal class="is-revealed"><div class="result__body"><p class="eyebrow">' + icon("plus") + 'Your recommendation</p><h2 class="t-h2 mt-6">' + esc(r.title) + '</h2><p class="lead">' + esc(r.sub || "") + '</p><p class="t-h4 mt-6" style="color:#fff">' + esc(r.price) + '</p><ul class="reasons">' + r.reasons.map(function (x) { return "<li>" + icon("check") + "<span>" + esc(x) + "</span></li>"; }).join("") + "</ul>" +
         (r.conds.length ? '<p class="micro" style="color:#8FA0B8;text-transform:uppercase;letter-spacing:.12em;font-weight:700">Good to know</p><ul class="reasons">' + r.conds.map(function (x) { return "<li>" + icon("info") + "<span>" + esc(x) + "</span></li>"; }).join("") + "</ul>" : "") +
-        '<div class="row mt-6">' + ctas + '</div><button class="link-arrow mt-6" type="button" data-fyr-restart style="background:none;border:0;cursor:pointer;padding:0"><span>Start again</span>' + icon("rotate") + '</button></div><div class="result__media"><img src="city-studio.webp" alt="VELORA+ CITY e-bike, side view" width="1536" height="1024" loading="lazy"></div></div>';
+        '<div class="row mt-6">' + ctas + '</div><button class="link-arrow mt-6" type="button" data-fyr-restart style="background:none;border:0;cursor:pointer;padding:0"><span>Start again</span>' + icon("rotate") + '</button></div><div class="result__media"><img src="' + md.img + '.webp" alt="' + esc(md.full) + ' e-bike, side view" width="' + md.imgW + '" height="' + md.imgH + '" loading="lazy" style="object-fit:contain"></div></div>';
       $(".result", box).classList.add("is-revealed");
       bindModals(box);
       $("[data-fyr-restart]", box).addEventListener("click", function () { st = {}; sset("fyr", {}); $$(".opt", root).forEach(function (o) { o.setAttribute("aria-pressed", "false"); }); if (cp) cp.value = ""; box.innerHTML = ""; $("[data-fyr-wizard]", root).hidden = false; wz.go(0); optionGroups(root, st, save_); });
@@ -441,15 +467,17 @@
   /* ---------- Work calculator ---------- */
   function initWork() {
     var root = $("[data-work-calc]"); if (!root) return;
-    var n = $("#wk-bikes", root), c = $("#wk-cofund", root), per = B.plans.work.perBike;
+    var n = $("#wk-bikes", root), c = $("#wk-cofund", root), model = "city";
     var out = function (k, v) { var el = $('[data-wk="' + k + '"]', root); if (el) el.textContent = v; };
     function calc() {
+      var per = M(model).work;
       var bikes = Math.max(10, Math.round(+n.value || 10)); var cf = Math.max(50, Math.min(100, +c.value)) / 100;
       $("#wk-bikes-val", root).textContent = bikes; $("#wk-cofund-val", root).textContent = Math.round(cf * 100) + " %";
-      out("month", eur(per * bikes)); out("year", eur(per * bikes * 12)); out("company", eur(per * bikes * cf, true));
+      out("per", per + " € per " + M(model).name + "/month"); out("month", eur(per * bikes)); out("year", eur(per * bikes * 12)); out("company", eur(per * bikes * cf, true));
       out("employee", eur(per * (1 - cf), true)); out("people", bikes);
       var f = n.closest(".field"); if (f) f.classList.toggle("is-error", +n.value < 10);
     }
+    $$("[data-wk-model]", root).forEach(function (b) { b.addEventListener("click", function () { model = b.dataset.wkModel; $$("[data-wk-model]", root).forEach(function (x) { x.setAttribute("aria-pressed", x === b); }); calc(); }); });
     n.addEventListener("input", calc); c.addEventListener("input", calc); calc();
   }
 
@@ -503,9 +531,11 @@
     function add(t, a) { s.club.ledger.unshift({ t: t, a: a, d: s.club.monthLabel }); }
     function render() {
       var c = s.club;
-      el("bal").textContent = c.bal; el("month").textContent = c.month + " / " + C.monthlyCap;
-      $(".bar > i", el("bar")).style.width = Math.min(100, c.month / C.monthlyCap * 100) + "%";
-      el("next").textContent = c.bal >= C.redeem ? "Ready: 100 miles = a 4 € benefit" : (C.redeem - c.bal) + " miles to your next 4 € benefit";
+      var usedNow = c.redeemedAt === c.now;
+      el("bal").textContent = c.bal; el("month").textContent = c.month + " miles";
+      $(".bar > i", el("bar")).style.width = Math.min(100, c.bal / C.redeem * 100) + "%";
+      el("next").textContent = usedNow ? "Redeemed this month. Your next 4 € benefit can be redeemed next month; you keep earning miles meanwhile."
+        : c.bal >= C.redeem ? "Ready: 100 miles = a 4 € benefit (one redemption this month)" : (C.redeem - c.bal) + " miles to your next 4 € benefit";
       var expiring = c.lots.filter(function (l) { return l.amt > 0 && c.now - l.m >= C.expiryMonths - 1; }).reduce(function (a, l) { return a + l.amt; }, 0);
       el("exp").innerHTML = expiring ? '<span class="pill pill--warn">' + expiring + " miles expire at the end of the month</span>" : '<span class="pill">No miles expiring this month</span>';
       el("monthlabel").textContent = c.monthLabel;
@@ -517,30 +547,29 @@
           (cd.s === "active" ? '<button class="btn btn--sm" data-use="online" data-code="' + k + '">Redeem online</button><button class="btn btn--sm btn--secondary" data-use="store" data-code="' + k + '">Scan in store</button><button class="link-arrow" style="background:none;border:0;cursor:pointer" data-use="cancel" data-code="' + k + '"><span>Cancel</span></button>' :
             (cd.s === "online" || cd.s === "store") ? '<button class="btn btn--sm btn--secondary" data-use="again" data-code="' + k + '">Try to use it again</button><button class="link-arrow" style="background:none;border:0;cursor:pointer" data-use="refund" data-code="' + k + '"><span>Cancel the order</span></button>' : "") + "</div></div></div>";
       }).join("") : '<p class="muted small">No codes yet. Redeem 100 miles to generate one.</p>';
-      el("redeem").disabled = c.bal < C.redeem;
-      el("ride").disabled = c.month >= C.monthlyCap; el("park").disabled = c.month >= C.monthlyCap;
+      el("redeem").disabled = c.bal < C.redeem || usedNow;
     }
     function earn(n, label) {
-      var room = C.monthlyCap - s.club.month, got = Math.max(0, Math.min(n, room));
-      if (got <= 0) { toast("Monthly cap reached: 100 miles. More rides still count for your stats.", "warn"); return; }
+      var got = Math.max(0, Math.round(n));
       s.club.month += got; s.club.bal += got; var cur = s.club.lots[s.club.lots.length - 1]; if (cur.m === s.club.now) cur.amt += got; else s.club.lots.push({ m: s.club.now, amt: got, label: s.club.monthLabel });
-      add(label + (got < n ? " (capped at " + got + ")" : ""), got); persist(); toast("+" + got + " CITY MILES", "ok");
+      add(label, got); persist(); toast("+" + got + " CITY MILES", "ok");
     }
     function spend(n) { s.club.bal -= n; var left = n; s.club.lots.forEach(function (l) { var t = Math.min(l.amt, left); l.amt -= t; left -= t; }); }
     el("ride").addEventListener("click", function () { var km = Math.max(1, Math.min(40, +($("#cl-km", root).value || 10))); earn(Math.round(km), "Commute recorded (" + Math.round(km) + " km)"); });
     el("park").addEventListener("click", function () { earn(C.lockEarn, "Lock & Earn check-in at a secure point"); });
     el("redeem").addEventListener("click", function () {
       var btn = this; if (s.club.bal < C.redeem) return;
+      if (s.club.redeemedAt === s.club.now) { toast("One redemption per month: you have already redeemed in " + s.club.monthLabel + ".", "warn"); return; }
       busy(btn, 600, function () {
         var k = s.club.pool.shift(); if (!k) { toast("Demo code pool used up — reset the demo.", "warn"); return; }
-        spend(C.redeem); s.club.codes[k] = { s: "active" }; add("Redeemed 100 miles → code " + k, -C.redeem); persist(); toast("Code " + k + " generated.", "ok");
+        spend(C.redeem); s.club.redeemedAt = s.club.now; s.club.codes[k] = { s: "active", at: s.club.now }; add("Redeemed 100 miles → code " + k, -C.redeem); persist(); toast("Code " + k + " generated.", "ok");
       });
     });
     el("codes").addEventListener("click", function (e) {
       var b = e.target.closest("[data-use]"); if (!b) return; var k = b.dataset.code, cd = s.club.codes[k], u = b.dataset.use;
       if (u === "online" || u === "store") { if (cd.s !== "active") { toast("This code has already been used. No second charge.", "err"); return; } cd.s = u; add("Code " + k + " used " + (u === "online" ? "online" : "in store") + " · 8 € basket − 4 €", 0); persist(); toast("Redeemed: 4 € off an 8 € basket.", "ok"); }
       if (u === "again") { toast("Rejected: code " + k + " was already used. One shared register, no second use.", "err"); }
-      if (u === "cancel" && cd.s === "active") { cd.s = "cancelled"; s.club.bal += C.redeem; s.club.lots[s.club.lots.length - 1].amt += C.redeem; add("Code " + k + " cancelled — miles returned", C.redeem); persist(); toast("Cancelled. 100 miles returned.", "ok"); }
+      if (u === "cancel" && cd.s === "active") { cd.s = "cancelled"; if (cd.at === s.club.redeemedAt) s.club.redeemedAt = null; s.club.bal += C.redeem; s.club.lots[s.club.lots.length - 1].amt += C.redeem; add("Code " + k + " cancelled — miles returned", C.redeem); persist(); toast("Cancelled. 100 miles returned.", "ok"); }
       if (u === "refund" && (cd.s === "online" || cd.s === "store")) { cd.s = "refunded"; s.club.bal += C.redeem; s.club.lots[s.club.lots.length - 1].amt += C.redeem; add("Order cancelled at partner — miles returned", C.redeem); persist(); toast("Order cancelled. 100 miles returned.", "ok"); }
     });
     el("advance").addEventListener("click", function () {
@@ -548,7 +577,7 @@
       var months = ["May 2027", "Jun 2027", "Jul 2027", "Aug 2027", "Sep 2027", "Oct 2027", "Nov 2027", "Dec 2027"]; c.monthLabel = months[Math.min(months.length - 1, c.now - 4)] || c.monthLabel;
       var exp = 0; c.lots.forEach(function (l) { if (l.amt > 0 && c.now - l.m >= C.expiryMonths) { exp += l.amt; l.amt = 0; } });
       if (exp) { c.bal -= exp; add(exp + " miles expired (older than 6 months)", -exp); }
-      add("New month: monthly cap reset", 0); persist(); toast(exp ? exp + " miles expired." : "New month started.", exp ? "warn" : "ok");
+      add("New month: one redemption available", 0); persist(); toast(exp ? exp + " miles expired." : "New month: you can redeem again.", exp ? "warn" : "ok");
     });
     el("reset").addEventListener("click", function () { var all = load(); delete all.club; save(all); s = clubState(); render(); toast("Demo reset.", "ok"); });
     render();
@@ -557,57 +586,60 @@
   /* ---------- test ride booking ---------- */
   function initTestRide() {
     var root = $("[data-testride]"); if (!root) return;
-    var st = { point: new URLSearchParams(location.search).get("point") || "", type: "", date: "", slot: "" };
+    var st = { model: getModel(), point: new URLSearchParams(location.search).get("point") || "", type: "", date: "", slot: "" };
     var pts = (B.points || []).filter(function (p) { return p.tier === "A" && p.services.indexOf("Test rides") > -1; });
     var list = $("[data-q=point]", root);
     list.innerHTML = pts.map(function (p) { return '<button type="button" class="opt" data-v="' + p.id + '">' + icon("pin") + "<div><strong>" + esc(p.name) + "</strong><span>" + esc(p.area) + " · illustrative</span></div><span class=\"tick\"><svg viewBox=\"0 0 12 12\"><path d=\"M2 6l3 3 5-6\" fill=\"none\"/></svg></span></button>"; }).join("");
     if (st.point && !pts.some(function (p) { return p.id === st.point; })) st.point = "";
     var dateSel = $("#tr-date", root), days = [], d0 = new Date(2027, 2, 15);
     for (var k = 0; k < 10; k++) { var d = new Date(d0); d.setDate(d0.getDate() + k); if (d.getDay() === 0) continue; days.push(d); }
-    dateSel.innerHTML = '<option value="">Choose a date</option>' + days.map(function (d) { var v = d.toISOString().slice(0, 10); return '<option value="' + v + '">' + d.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "long", year: "numeric" }) + "</option>"; }).join("");
-    optionGroups(root, st);
+    dateSel.innerHTML = '<option value="">Choose a date</option>' + days.map(function (d) { var v = d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); return '<option value="' + v + '">' + d.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "long", year: "numeric" }) + "</option>"; }).join("");
+    optionGroups(root, st, function (q, v) { if (q === "model") setModel(v); });
     dateSel.addEventListener("change", function () { st.date = dateSel.value; });
     var summary = $("[data-tr-summary]", root);
     new Wizard(root, {
       finishLabel: "Confirm booking (demo)",
       validate: function (i, p) {
-        if (i === 0 && !st.point) return "Choose a CITY POINT.";
-        if (i === 1 && !st.type) return "Choose the type of test ride.";
-        if (i === 2 && (!st.date || !st.slot)) return "Choose a date and a time slot.";
-        if (i === 3) return validateForm($("form", p)) || "Please complete the demo details.";
+        if (i === 0 && !st.model) return "Choose CITY or FOLDER.";
+        if (i === 1 && !st.point) return "Choose a CITY POINT.";
+        if (i === 2 && !st.type) return "Choose the type of test ride.";
+        if (i === 3 && (!st.date || !st.slot)) return "Choose a date and a time slot.";
+        if (i === 4) return validateForm($("form", p)) || "Please complete the demo details.";
         return true;
       },
       onShow: function (i) {
-        if (i === 4) {
+        if (i === 5) {
           var p = pts.filter(function (x) { return x.id === st.point; })[0] || {};
           var tl = { route: "On your own commute route", point: "Short ride from the CITY POINT", company: "Company trial (VELORA+ Work)" }[st.type];
-          summary.innerHTML = '<dl class="kv"><dt>Location</dt><dd>' + esc(p.name || "") + " · " + esc(p.area || "") + "</dd><dt>Type</dt><dd>" + esc(tl || "") + "</dd><dt>Date</dt><dd>" + esc(st.date) + "</dd><dt>Time</dt><dd>" + esc(st.slot) + "</dd><dt>Name (demo)</dt><dd>" + esc($("#tr-name", root).value) + "</dd><dt>Price</dt><dd>Free test ride</dd></dl>";
+          summary.innerHTML = '<dl class="kv"><dt>Bike</dt><dd>' + esc(M(st.model).full) + '</dd><dt>Location</dt><dd>' + esc(p.name || "") + " · " + esc(p.area || "") + "</dd><dt>Type</dt><dd>" + esc(tl || "") + "</dd><dt>Date</dt><dd>" + esc(st.date) + "</dd><dt>Time</dt><dd>" + esc(st.slot) + "</dd><dt>Name (demo)</dt><dd>" + esc($("#tr-name", root).value) + "</dd><dt>Price</dt><dd>Free test ride</dd></dl>";
         }
       },
       onFinish: function (btn) { busy(btn, 900, function () { $("[data-tr-wizard]", root).hidden = true; var ok = $("[data-tr-done]", root); ok.hidden = false; ok.focus(); }); }
     });
-    if (st.point) { var b = $('.opt[data-v="' + st.point + '"]', root); if (b) b.setAttribute("aria-pressed", "true"); }
+    if (st.point) { var b = $('[data-q=point] .opt[data-v="' + st.point + '"]', root); if (b) b.setAttribute("aria-pressed", "true"); }
+    $$('[data-q=model] .opt', root).forEach(function (o) { o.setAttribute("aria-pressed", o.dataset.v === st.model); });
   }
 
   /* ---------- simulated checkout ---------- */
   function initCheckout() {
     var root = $("[data-checkout]"); if (!root) return;
     var q = new URLSearchParams(location.search);
-    var st = { bike: "city", mode: q.get("mode") || "", level: q.get("level") || "", dur: q.get("dur") || "", point: "", zone: null };
+    var st = { bike: getModel(), mode: q.get("mode") || "", level: q.get("level") || "", dur: q.get("dur") || "", point: "", zone: null };
     var ptsEl = $("[data-q=point]", root), pts = (B.points || []).filter(function (p) { return p.tier === "A"; });
     ptsEl.innerHTML = pts.map(function (p) { return '<button type="button" class="opt" data-v="' + p.id + '">' + icon("pin") + "<div><strong>" + esc(p.name) + "</strong><span>" + esc(p.area) + " · illustrative</span></div><span class=\"tick\"><svg viewBox=\"0 0 12 12\"><path d=\"M2 6l3 3 5-6\" fill=\"none\"/></svg></span></button>"; }).join("");
-    optionGroups(root, st, function () { summary(); });
+    optionGroups(root, st, function (k, v) { if (k === "bike") setModel(v); summary(); });
     root.addEventListener("zonechange", function (e) { st.zone = e.detail; summary(); });
     var box = $("[data-co-summary]");
     function line() {
-      if (st.mode === "buy") return { name: "VELORA+ CITY · purchase", price: "1.899 €", sub: "or 12 × ≈158 € interest-free (financing partner pending)", min: "1.899 € (VAT incl.)", incl: ["First service", "Safety Kit", "Digital Bike Passport", "12 months of RESCUE Basic", "3-year legal guarantee · 5-year frame warranty with registration (proposed)"] };
+      var md = M(st.bike);
+      if (st.mode === "buy") return { name: md.full + " · purchase", price: eur(md.price), sub: "or 12 × ≈" + md.perInstalment + " € interest-free (financing partner pending)", min: eur(md.price) + " (VAT incl.)", incl: ["First service", "Safety Kit", "Digital Bike Passport", "12 months of RESCUE Basic: assistance and pickup in the core zone, without transport credit or replacement bike", "3-year legal guarantee · 5-year frame warranty with registration (proposed)"] };
       if (st.mode === "sub" && st.level) {
-        var p = B.plans[st.level], an = st.dur !== "monthly", price = an ? p.annual : p.monthly;
-        var incl = ["CITY for your exclusive use", "Safety Kit, Smart Lock, app, Digital Bike Passport", "Service every 6 months + wear-and-tear repairs at a CITY POINT", st.level === "plus" ? "Theft cover: 150 € excess (0 € with Lock & Earn)" : "Theft cover: 300 € excess"];
-        if (st.level === "plus") incl.push("RESCUE: roadside assistance, up to 15 € transport credit (4/year), replacement bike target 24 h");
-        return { name: "CITY · " + p.name + " · " + (st.dur ? (an ? "12 months" : "monthly") : "choose duration"), price: price + " €/month", sub: "VAT included · 0 € sign-up", min: st.dur ? eur(an ? p.minAnnual : p.minMonthly) + (an ? " over 12 months" : " (first month)") : "—", incl: incl };
+        var p = B.plans[st.level], an = st.dur !== "monthly", price = planPrice(st.bike, st.level, an ? "annual" : "monthly");
+        var incl = [md.name + " for your exclusive use", "Safety Kit, Smart Lock, app, Digital Bike Passport", "Service every 6 months + wear-and-tear repairs at a CITY POINT", st.level === "plus" ? "Theft cover: 150 € excess (0 € with Lock & Earn)" : "Theft cover: 300 € excess"];
+        if (st.level === "plus") incl.push("RESCUE: a solution agreed within 30 minutes (inside the M-30, working days 07:00–21:00), up to 15 € transport credit (4 a year), replacement bike target 24 h, subject to availability");
+        return { name: md.name + " · " + p.name + " · " + (st.dur ? (an ? "12 months" : "monthly flexible") : "choose duration"), price: price + " €/month", sub: "VAT included · 0 € sign-up" + (st.dur && an ? " · billed monthly" : ""), min: st.dur ? eur(minTotal(st.bike, st.level, an ? "annual" : "monthly")) + (an ? " over 12 months" : " (first month)") : "—", incl: incl };
       }
-      return null;
+      return { name: md.full, price: "from " + planPrice(st.bike, "ess", "annual") + " €/month", sub: "or " + eur(md.price) + " to buy · VAT included", min: "—", incl: [md.line] };
     }
     function summary() {
       var l = line();
@@ -636,8 +668,9 @@
         if (p.dataset.step === "review") { var l = line(); $("[data-co-review]", root).innerHTML = box.innerHTML; }
         summary();
       },
-      onFinish: function (btn) { busy(btn, 1100, function () { $("[data-co-wizard]", root).hidden = true; var d = $("[data-co-done]", root); d.hidden = false; $("[data-co-ref]", d).textContent = "DEMO-" + Math.random().toString(36).slice(2, 8).toUpperCase(); d.focus(); var s = load(); if (st.mode === "sub") { s.plan = st.level; s.dur = st.dur; save(s); } }); }
+      onFinish: function (btn) { busy(btn, 1100, function () { $("[data-co-wizard]", root).hidden = true; var d = $("[data-co-done]", root); d.hidden = false; $("[data-co-ref]", d).textContent = "DEMO-" + Math.random().toString(36).slice(2, 8).toUpperCase(); d.focus(); var s = load(); s.model = st.bike; if (st.mode === "sub") { s.plan = st.level; s.dur = st.dur; } save(s); }); }
     });
+    $$('[data-q=bike] .opt').forEach(function (o) { o.setAttribute("aria-pressed", o.dataset.v === st.bike); });
     if (st.mode) { $$('[data-q=mode] .opt').forEach(function (o) { o.setAttribute("aria-pressed", o.dataset.v === st.mode); }); }
     if (st.level) { $$('[data-q=level] .opt').forEach(function (o) { o.setAttribute("aria-pressed", o.dataset.v === st.level); }); }
     if (st.dur) { $$('[data-q=dur] .opt').forEach(function (o) { o.setAttribute("aria-pressed", o.dataset.v === st.dur); }); }
@@ -663,18 +696,19 @@
       $$("[data-lock]").forEach(function (b) { b.setAttribute("aria-pressed", b.dataset.lock === lockState); });
     }
     function render() {
-      var p = B.plans[s.plan], an = s.dur !== "monthly", price = an ? p.annual : p.monthly;
+      var mdl = s.model || "city", p = B.plans[s.plan], an = s.dur !== "monthly", price = planPrice(mdl, s.plan, an ? "annual" : "monthly");
       $$("[data-acc-plan]").forEach(function (b) { b.setAttribute("aria-pressed", b.dataset.accPlan === s.plan); });
       $$("[data-acc-dur]").forEach(function (b) { b.setAttribute("aria-pressed", b.dataset.accDur === (an ? "annual" : "monthly")); });
-      $("[data-acc='plan']").textContent = "VELORA+ " + p.name + " · " + (an ? "12 months" : "monthly");
+      $("[data-acc='plan']").textContent = M(mdl).name + " · " + p.name + " · " + (an ? "12 months" : "monthly");
+      var bk = $("[data-acc='bike']"); if (bk) bk.textContent = M(mdl).name + (mdl === "folder" ? " · VLR-F27-000072" : " · VLR-C27-000184");
       $("[data-acc='price']").textContent = price + " €";
       $("[data-acc='renew']").textContent = an ? "Commitment until 14 Mar 2028 · renews for 12 months unless you choose otherwise" : "Renews monthly · cancel with 15 days' notice";
-      var club = clubState().club; $("[data-acc='miles']").textContent = club.bal; $("[data-acc='mmonth']").textContent = club.month + " / 100 this month";
-      $(".bar > i", $("[data-acc='mbar']")).style.width = Math.min(100, club.month) + "%";
+      var club = clubState().club; $("[data-acc='miles']").textContent = club.bal; $("[data-acc='mmonth']").textContent = club.month + " miles earned this month · " + (club.redeemedAt === club.now ? "already redeemed this month" : "1 redemption available this month");
+      $(".bar > i", $("[data-acc='mbar']")).style.width = Math.min(100, club.bal / (B.club.redeem || 100) * 100) + "%";
       var r = $("[data-acc='rescue']");
       r.innerHTML = s.plan === "plus"
         ? '<p class="pill pill--ok">' + icon("shield") + " RESCUE included</p><p class=\"mt-6\">Inside the M-30, working days 07:00–21:00. Transport credits left this year: <b>3 of 4</b>.</p><div class=\"row mt-6\"><a class=\"btn btn--sm\" href=\"rescue.html#simulator\">" + icon("lifebuoy") + "<span>Request RESCUE (demo)</span></a></div>"
-        : '<p class="pill pill--warn">' + icon("info") + " Not included in Essential</p><p class=\"mt-6\">Report a fault and book a CITY POINT slot. Paid pickup available (39 €, proposed). No transport credit or replacement bike.</p><div class=\"row mt-6\"><a class=\"btn btn--sm btn--secondary\" href=\"passport.html#book\">Book a repair</a><button class=\"btn btn--sm\" data-acc-plan=\"plus\" type=\"button\">Upgrade to Plus (+15 €)</button></div>";
+        : '<p class="pill pill--warn">' + icon("info") + " Not included in Essential</p><p class=\"mt-6\">Report a fault and book a CITY POINT slot. Paid pickup available (39 €, proposed). No transport credit or replacement bike.</p><div class=\"row mt-6\"><a class=\"btn btn--sm btn--secondary\" href=\"passport.html#book\">Book a repair</a><button class=\"btn btn--sm\" data-acc-plan=\"plus\" type=\"button\">Upgrade to Plus (+" + plusGap(mdl) + " €)</button></div>";
       $$("[data-acc-plan]", r).forEach(function (b) { b.addEventListener("click", function () { s.plan = "plus"; save(s); render(); toast("Upgraded to Plus from the next bill (demo).", "ok"); }); });
       $("[data-acc='incidents']").innerHTML = s.plan === "plus"
         ? '<li><time>11 Apr 2027</time><span>Puncture · Castellana — repaired on site, 9 € transport credit</span><span class="pill pill--ok">Closed</span></li>'

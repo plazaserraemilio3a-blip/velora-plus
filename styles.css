@@ -209,7 +209,7 @@ body.nav-over-dark .nav:not(.is-solid) .nav__drop > button:hover { background: r
 /* ---------- 8. Hero (home) ---------- */
 .hero { position: relative; min-height: 100svh; display: flex; align-items: flex-end; color: #fff; overflow: hidden; background: var(--midnight); }
 .hero__media { position: absolute; inset: 0; }
-.hero__media img { width: 100%; height: 100%; object-fit: cover; object-position: 50% 60%; transform: scale(1.06); animation: heroIn 2.4s var(--ease-out) forwards; }
+.hero__media img { width: 100%; height: 100%; object-fit: cover; object-position: 12% 45%; transform: scale(1.06); animation: heroIn 2.4s var(--ease-out) forwards; }
 @keyframes heroIn { to { transform: scale(1); } }
 .hero__shade { position: absolute; inset: 0; background:
   linear-gradient(180deg, rgba(11,22,40,.55) 0%, rgba(11,22,40,0) 28%),
@@ -770,3 +770,20 @@ body.nav-over-dark .nav:not(.is-solid) .logo svg.pm { stroke: var(--luminous); }
 .nav__links a, .nav__drop > button, .nav__account { white-space: nowrap; }
 @media (max-width: 1240px) { .nav__account span { display: none; } .nav .wrap { gap: var(--s-4); } .nav__links a, .nav__drop > button { padding: 10px 10px; } }
 @media (max-width: 1080px) { :root { --nav-h: 64px; } .nav__links, .nav__actions .nav__account, .nav__actions .btn { display: none; } .nav__burger { display: grid; } }
+
+/* ---- 2026-12-04: CITY + FOLDER range, FOLDER page, price table ---- */
+.bike-card { display: flex; flex-direction: column; }
+.bike-card__media { background: #fff; border-radius: var(--r-lg); padding: 18px; margin: 0 0 var(--s-5); aspect-ratio: 3 / 2; display: flex; align-items: center; justify-content: center; }
+.bike-card__media img { max-height: 100%; width: auto !important; max-width: 100%; object-fit: contain; }
+.bike-card .row { margin-top: auto; padding-top: var(--s-5); }
+.folder-stage { position: relative; display: grid; grid-template-columns: 2fr 1fr; gap: 24px; align-items: end; margin-top: var(--s-7); }
+.folder-stage figure { background: rgba(255,255,255,.97); border-radius: var(--r-lg); padding: 20px; margin: 0; position: relative; }
+.folder-stage img { width: 100%; height: auto; display: block; }
+.folder-stage figcaption { position: absolute; left: 16px; bottom: 12px; font-size: var(--f-micro); font-weight: 700; letter-spacing: .12em; text-transform: uppercase; color: #5E6B7E; }
+.table-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.price-table { min-width: 720px; }
+.price-table td small { color: var(--muted, #5E6B7E); font-size: .82em; line-height: 1.4; }
+@media (max-width: 700px) {
+  .hero__media img { object-position: 50% 18%; }
+  .folder-stage { grid-template-columns: 1fr; }
+}

@@ -2,17 +2,27 @@
 (function () {
   window.__BRAND__ = {
     name: "VELORA+",
-    slogan: "Your commute, covered.",
+    slogan: "The bike that keeps you moving.",
+    plusSlogan: "Your commute, covered.",
     launch: "March 2027 · Madrid",
 
-    /* Prices for individuals, VAT included. Source: REPORTE VELORA, Tables 12 and 17. */
-    plans: {
-      ess:  { name: "Essential", slogan: "Your bike, always ready.", annual: 74, monthly: 94, minAnnual: 888, minMonthly: 94 },
-      plus: { name: "Plus",      slogan: "Your commute, covered.",   annual: 89, monthly: 109, minAnnual: 1068, minMonthly: 109 },
-      work: { name: "Work", perBike: 79, minBikes: 10, months: 12, minCofund: 0.5 },
-      buy:  { name: "Purchase", price: 1899, instalments: 12, perInstalment: 158 }
+    /* Prices for individuals, VAT included, 0 € sign-up. 12-month plans are billed monthly.
+       Source: VELORA+ Case Study 2 final report (Tables 8, 10 and D1; Work in section 5.2.2). */
+    models: {
+      city:   { id: "city",   name: "CITY",   full: "VELORA+ CITY",   price: 1899, perInstalment: 158,
+                ess: { annual: 84, monthly: 99 },  plus: { annual: 99, monthly: 114 },  work: 84,
+                line: "Low-step urban e-bike for 4–15 km ridden door to door.", img: "city-sage", imgW: 1536, imgH: 1024 },
+      folder: { id: "folder", name: "FOLDER", full: "VELORA+ FOLDER", price: 2290, perInstalment: 191,
+                ess: { annual: 94, monthly: 114 }, plus: { annual: 114, monthly: 134 }, work: 99,
+                line: "Folding e-bike for bike + train or Metro, or little space at home.", img: "folder-open", imgW: 1061, imgH: 757 }
     },
-    flexPremium: 20, plusPremium: 15, annualSaving: 240,
+    plans: {
+      ess:  { name: "Essential", slogan: "Your bike, always ready." },
+      plus: { name: "Plus",      slogan: "Your commute, covered." },
+      work: { name: "Work", minBikes: 10, months: 12, minCofund: 0.5, launch: "January 2028", condition: "subject to the results of the Madrid pilot" },
+      buy:  { name: "Purchase", instalments: 12 }
+    },
+    plusPremium: 15,
 
     /* CITY specifications — project targets pending sourcing and testing. */
     specs: {
@@ -28,7 +38,7 @@
     /* RESCUE published conditions (proposed service targets, not guarantees). */
     rescue: { zone: "Inside the M-30 ring", hours: "Working days, 07:00–21:00", agree: 30, arrive: 90, arrivePct: 85, credit: 15, credits: 4, swapHours: 24, pickupFee: 39, homeReturnFee: 25 },
 
-    club: { perKm: 1, monthlyCap: 100, redeem: 100, benefit: 4, minBasket: 8, expiryMonths: 6, lockEarn: 10, referral: 30 },
+    club: { perKm: 1, redeem: 100, benefit: 4, minBasket: 8, redeemsPerMonth: 1, expiryMonths: 6, lockEarn: 10, referral: 30 },
 
     /* Illustrative CITY POINTS (no real partners, no real addresses). Map coordinates in a 600x560 schematic. */
     points: [
